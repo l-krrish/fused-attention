@@ -1,0 +1,7 @@
+# Blackwell (sm_120) needs a PyTorch build for CUDA 12.8+, e.g.:
+#   pip install torch --index-url https://download.pytorch.org/whl/cu128
+torch>=2.7
+triton>=3.3
+pytest
+pandas
+matplotlib

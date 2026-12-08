@@ -1,0 +1,34 @@
+"""Print the GPU and software versions; run this first on a new node."""
+
+import torch
+
+print(f"torch        {torch.__version__}")
+print(f"torch CUDA   {torch.version.cuda}")
+
+try:
+    import triton
+
+    print(f"triton       {triton.__version__}")
+except ImportError:
+    print("triton       NOT INSTALLED")
+
+if not torch.cuda.is_available():
+    raise SystemExit("No CUDA GPU visible.")
+
+props = torch.cuda.get_device_properties(0)
+cc = f"sm_{props.major}{props.minor}"
+print(f"GPU          {props.name}")
+print(f"compute cap  {cc}")
+print(f"memory       {props.total_memory / 2**30:.1f} GiB")
+print(f"SMs          {props.multi_processor_count}")
+print(f"bf16         {torch.cuda.is_bf16_supported()}")
+
+arch_list = torch.cuda.get_arch_list()
+if cc not in arch_list:
+    print(f"\nWARNING: this torch build targets {arch_list} and does not include {cc}.")
+    print("Install a PyTorch build for CUDA 12.8 or newer for Blackwell support.")
+
+# Smoke test: one tiny matmul on the GPU.
+x = torch.randn(256, 256, device="cuda")
+torch.cuda.synchronize()
+print(f"\nsmoke test   ok ({(x @ x).sum().item():.2f})")

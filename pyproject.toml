@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fattn"
+version = "0.1.0"
+description = "FlashAttention-style fused attention kernel in Triton"
+requires-python = ">=3.10"
+dependencies = ["torch>=2.7", "triton>=3.3"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
