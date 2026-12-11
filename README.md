@@ -2,7 +2,7 @@
 
 A FlashAttention-style fused attention forward kernel, written in Triton (with a CUDA C++ port planned), benchmarked against a naive PyTorch baseline and PyTorch's `scaled_dot_product_attention` (SDPA).
 
-> **Status: work in progress.** The naive baseline, test harness and benchmark harness are in place. The Triton kernel is under construction. Every number in this README will come from a real run; there are no projected results.
+> **Status: work in progress.** The fused Triton forward kernel (online softmax, causal masking with tile skipping) passes the correctness suite in Triton's CPU interpreter. GPU validation and benchmarks on the RTX PRO 6000 Blackwell are next. Every number in this README will come from a real run; there are no projected results.
 
 ## Why
 
@@ -32,7 +32,7 @@ Blackwell needs a recent stack: a PyTorch build for **CUDA 12.8 or newer** and a
 ```
 src/fattn/
   naive.py         # reference attention that builds the full N×N matrix (baseline)
-  triton_fwd.py    # fused Triton forward kernel (in progress)
+  triton_fwd.py    # fused Triton forward kernel
   utils.py         # input generation, FLOP counting
 tests/
   test_correctness.py   # compares every implementation with PyTorch SDPA
@@ -52,7 +52,8 @@ pip install -r requirements.txt
 pip install -e .
 
 python scripts/env_check.py          # verify GPU and versions
-pytest -q                            # correctness tests
+pytest -q                            # correctness tests (GPU)
+TRITON_INTERPRET=1 pytest -q         # same tests on CPU, no GPU needed (fp32, short sequences)
 python bench/bench_attention.py      # benchmarks → results/
 ```
 
@@ -65,9 +66,10 @@ sbatch scripts/slurm/bench.sbatch
 ## Roadmap
 
 - [x] Repo skeleton, naive baseline, test and benchmark harnesses
-- [ ] Triton forward kernel: tiled Q/K/V with online softmax (fp32)
-- [ ] Correctness across sequence lengths 128–8192 and head dims 64/128
-- [ ] Causal masking, skipping fully masked K/V tiles
+- [x] Triton forward kernel: tiled Q/K/V with online softmax
+- [x] Causal masking, skipping fully masked K/V tiles
+- [x] Correctness vs. SDPA in the Triton CPU interpreter (fp32, odd sequence lengths, non-contiguous inputs)
+- [ ] Correctness on the GPU across sequence lengths up to 4096, head dims 64/128, fp32/fp16/bf16
 - [ ] fp16 / bf16 inputs with fp32 accumulation
 - [ ] Block-size and `num_warps` autotuning
 - [ ] Benchmarks: naive vs. this kernel vs. PyTorch SDPA
