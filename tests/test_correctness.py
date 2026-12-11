@@ -1,14 +1,36 @@
+"""Correctness tests against PyTorch SDPA.
+
+On a GPU:              pytest -q
+Without a GPU (slow):  TRITON_INTERPRET=1 pytest -q   (fp32 and short sequences only)
+"""
+
+import os
+
 import pytest
 import torch
 import torch.nn.functional as F
 
 from fattn import fused_attention, make_qkv, naive_attention
 
-pytestmark = pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a CUDA GPU")
+INTERPRET = os.environ.get("TRITON_INTERPRET") == "1"
+if torch.cuda.is_available() and not INTERPRET:
+    DEVICE = "cuda"
+elif INTERPRET:
+    DEVICE = "cpu"
+else:
+    DEVICE = None
 
-SEQ_LENS = [128, 512, 1024, 4096]
+pytestmark = pytest.mark.skipif(
+    DEVICE is None, reason="needs a CUDA GPU, or TRITON_INTERPRET=1 to run on CPU"
+)
+
+if DEVICE == "cpu":
+    SEQ_LENS = [1, 37, 128, 257]
+    DTYPES = [torch.float32]
+else:
+    SEQ_LENS = [1, 37, 128, 512, 1024, 4096]
+    DTYPES = [torch.float32, torch.float16, torch.bfloat16]
 HEAD_DIMS = [64, 128]
-DTYPES = [torch.float32, torch.float16, torch.bfloat16]
 TOL = {torch.float32: 1e-4, torch.float16: 1e-2, torch.bfloat16: 2e-2}
 
 
@@ -16,12 +38,16 @@ def reference(q, k, v, causal):
     return F.scaled_dot_product_attention(q, k, v, is_causal=causal)
 
 
+def qkv(seq_len, head_dim, dtype):
+    return make_qkv(2, 4, seq_len, head_dim, dtype=dtype, device=DEVICE)
+
+
 @pytest.mark.parametrize("seq_len", SEQ_LENS)
 @pytest.mark.parametrize("head_dim", HEAD_DIMS)
 @pytest.mark.parametrize("causal", [False, True])
 @pytest.mark.parametrize("dtype", DTYPES)
 def test_naive_matches_sdpa(seq_len, head_dim, causal, dtype):
-    q, k, v = make_qkv(2, 4, seq_len, head_dim, dtype=dtype)
+    q, k, v = qkv(seq_len, head_dim, dtype)
     torch.testing.assert_close(
         naive_attention(q, k, v, causal=causal),
         reference(q, k, v, causal),
@@ -35,11 +61,20 @@ def test_naive_matches_sdpa(seq_len, head_dim, causal, dtype):
 @pytest.mark.parametrize("causal", [False, True])
 @pytest.mark.parametrize("dtype", DTYPES)
 def test_fused_matches_sdpa(seq_len, head_dim, causal, dtype):
-    q, k, v = make_qkv(2, 4, seq_len, head_dim, dtype=dtype)
-    try:
-        out = fused_attention(q, k, v, causal=causal)
-    except NotImplementedError:
-        pytest.xfail("fused kernel not implemented yet")
+    q, k, v = qkv(seq_len, head_dim, dtype)
     torch.testing.assert_close(
-        out, reference(q, k, v, causal), atol=TOL[dtype], rtol=TOL[dtype]
+        fused_attention(q, k, v, causal=causal),
+        reference(q, k, v, causal),
+        atol=TOL[dtype],
+        rtol=TOL[dtype],
+    )
+
+
+def test_fused_non_contiguous():
+    """Inputs in (batch, seq, heads, dim) memory layout, viewed as (batch, heads, seq, dim)."""
+    q, k, v = (
+        torch.randn(2, 96, 4, 64, device=DEVICE).transpose(1, 2) for _ in range(3)
+    )
+    torch.testing.assert_close(
+        fused_attention(q, k, v), reference(q, k, v, False), atol=1e-4, rtol=1e-4
     )
