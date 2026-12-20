@@ -16,6 +16,7 @@ import torch.nn.functional as F
 from triton.testing import do_bench
 
 from fattn import attention_flops, best_config, fused_attention, make_qkv, naive_attention
+from fattn.cuda_ext import fused_attention_cuda
 
 DTYPES = {"fp32": torch.float32, "fp16": torch.float16, "bf16": torch.bfloat16}
 
@@ -25,6 +26,8 @@ IMPLS = {
     "naive_lowp": lambda q, k, v, c: naive_attention(q, k, v, causal=c, upcast=False),
     "fused": lambda q, k, v, c: fused_attention(q, k, v, causal=c),
     "sdpa": lambda q, k, v, c: F.scaled_dot_product_attention(q, k, v, is_causal=c),
+    # Hand-written CUDA C++ version of the same algorithm (CUDA cores, no tensor cores).
+    "fused_cuda": lambda q, k, v, c: fused_attention_cuda(q, k, v, causal=c),
     # Causal only: same kernel, but computes every K/V tile and masks instead of skipping.
     "fused_noskip": lambda q, k, v, c: fused_attention(q, k, v, causal=c, skip_masked=False),
 }
