@@ -86,7 +86,7 @@ sbatch scripts/slurm/profile.sbatch   # PyTorch profiler + Nsight Compute
 - [x] Autotuning of block sizes, `num_warps` and pipeline stages (10 candidate tilings)
 - [x] Switch to run causal attention without tile skipping, to measure what skipping saves
 - [x] Benchmarks: naive (fp32 and bf16) vs. this kernel vs. CUDA C++ vs. FP8 vs. PyTorch SDPA
-- [x] Profiling notes (PyTorch profiler; Nsight Compute blocked on the cluster)
+- [x] Profiling notes (Nsight Compute and PyTorch profiler)
 - [x] Naive baseline in fp16/bf16 (tensor-core matmuls), to isolate what fusion alone saves
 - [x] CUDA C++ version of the kernel (warp-shuffle reductions, no register spills on sm_120)
 - [x] FP8 (e4m3) path: per-tensor scales, Q·Kᵀ in FP8, P·V in fp16 or FP8
@@ -160,18 +160,28 @@ Caveats: one GPU, one batch/head shape, one run per point; PyTorch picked its ow
 
 ### Profiling
 
-PyTorch profiler, bf16, 4,096 tokens, no mask, 10 calls each ([`results/profile_torch_*.txt`](results/)). Nsight Compute could not run: the cluster blocks GPU performance counters for regular users (`ERR_NVGPUCTRPERM`).
+bf16, 4,096 tokens, no mask. Raw data in [`results/`](results/): `ncu_*.csv` (Nsight Compute) and `profile_torch_*.txt` (PyTorch profiler).
 
-| | Naive | Fused |
-|---|---:|---:|
-| Kernel launches per call | 9 | 1 |
-| GPU time per call | 27.9 ms | 1.53 ms |
-| Time in matmuls (Q·Kᵀ, P·V) | 56% (fp32, CUDA cores) | all inside the one kernel |
-| Time in softmax | 21% | — |
-| Time in elementwise passes (scaling, dtype casts) | 23% | — |
+**Nsight Compute** (hardware counters, one call each; "compute" = SM throughput, "memory" = memory-system throughput, both as % of peak):
 
-- **The memory traffic alone costs 8× the whole fused kernel.** Softmax and the elementwise passes do almost no arithmetic; they stream the N×N score matrix (4 × 16 × 4096² values, 4.3 GB in fp32) to and from GPU memory. Together they take 12.3 ms per call, against 1.53 ms for the entire fused kernel.
-- **Caveat on the naive speedup.** The naive baseline upcasts to fp32 for a stable reference, so its matmuls run as fp32 SIMT GEMMs (`cutlass_80_simt_sgemm`) on CUDA cores, not tensor cores. Part of the 17× speedup therefore comes from using tensor cores, not only from fusion. The comparison with PyTorch SDPA, which uses tensor cores and fused attention, is the like-for-like one.
+| Kernel | Time | Share | Compute | Memory |
+|---|---:|---:|---:|---:|
+| **Naive**: Q·Kᵀ, fp32 GEMM on CUDA cores | 9.74 ms | 35% | 50% | 90% |
+| **Naive**: scaling passes over the N×N matrix (2 kernels) | 5.76 ms | 20% | 2% | 92% |
+| **Naive**: softmax | 5.81 ms | 21% | 26% | 92% |
+| **Naive**: P·V, fp32 GEMM on CUDA cores | 6.35 ms | 23% | 64% | 82% |
+| **Naive**: dtype casts (4 kernels) | 0.46 ms | 2% | 3–28% | 80–93% |
+| **Naive total** (9 kernels) | **28.1 ms** | | **38%** | **89%** |
+| **Fused** (1 kernel) | **1.65 ms** | | **77%** | **46%** |
+
+(Time-weighted averages for the totals. Nsight Compute locks clocks, so its times are slightly longer than the benchmark's.)
+
+- **Naive attention is memory-bound; the fused kernel is compute-bound.** The scaling and softmax passes keep the memory system above 90% busy while the SMs sit at 2–26%: they only stream the 4.3 GB N×N matrix. Together they take 11.6 ms, 7× the entire fused kernel.
+- **The fused kernel moves the bottleneck to the tensor cores**: 77% of peak SM throughput with memory at 46%, which is where a well-fused attention kernel should be.
+- The naive GEMMs are fp32 SIMT GEMMs on CUDA cores (`cutlass_80_simt_sgemm`), because the fp32 reference upcasts; see the bf16 naive baseline above for the fusion-only comparison.
+- The GPU does not expose DRAM byte counters under the usual metric names (`dram__bytes_read.sum`), so this uses throughput percentages instead of bytes moved.
+
+**PyTorch profiler** (10 calls each) agrees: naive is 9 kernel launches and 27.9 ms per call; fused is 1 launch and 1.53 ms.
 
 ## References
 
