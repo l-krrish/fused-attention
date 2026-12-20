@@ -1,0 +1,11 @@
+file,kernel,time_us,share_pct,compute_pct_of_peak,memory_pct_of_peak
+ncu_naive_N4096,cast to fp32,116.6,0.4,28.1,80.1
+ncu_naive_N4096,cast to fp32,117.2,0.4,27.9,80.1
+ncu_naive_N4096,cast to fp32,116.1,0.4,28.3,80.0
+ncu_naive_N4096,fp32 GEMM (CUDA cores),9742.6,34.7,50.3,90.3
+ncu_naive_N4096,scale (elementwise),2880.8,10.2,1.7,91.8
+ncu_naive_N4096,scale (elementwise),2877.9,10.2,1.7,91.9
+ncu_naive_N4096,softmax,5806.8,20.7,26.4,92.1
+ncu_naive_N4096,fp32 GEMM (CUDA cores),6347.1,22.6,64.2,81.8
+ncu_naive_N4096,cast to bf16,105.2,0.4,2.9,93.0
+ncu_fused_N4096,fused attention,1651.9,100.0,77.4,46.1

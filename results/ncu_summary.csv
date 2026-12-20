@@ -1,0 +1,3 @@
+file,kernels,time_ms,compute_pct_of_peak,memory_pct_of_peak,bound
+ncu_naive_N4096,9,28.11,38.1,89.0,memory
+ncu_fused_N4096,1,1.652,77.4,46.1,compute
