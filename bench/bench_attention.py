@@ -15,7 +15,7 @@ import torch
 import torch.nn.functional as F
 from triton.testing import do_bench
 
-from fattn import attention_flops, fused_attention, make_qkv, naive_attention
+from fattn import attention_flops, best_config, fused_attention, make_qkv, naive_attention
 
 DTYPES = {"fp32": torch.float32, "fp16": torch.float16, "bf16": torch.bfloat16}
 
@@ -23,6 +23,8 @@ IMPLS = {
     "naive": lambda q, k, v, c: naive_attention(q, k, v, causal=c),
     "fused": lambda q, k, v, c: fused_attention(q, k, v, causal=c),
     "sdpa": lambda q, k, v, c: F.scaled_dot_product_attention(q, k, v, is_causal=c),
+    # Causal only: same kernel, but computes every K/V tile and masks instead of skipping.
+    "fused_noskip": lambda q, k, v, c: fused_attention(q, k, v, causal=c, skip_masked=False),
 }
 
 
@@ -67,16 +69,19 @@ def main():
         q, k, v = make_qkv(args.batch, args.heads, n, args.head_dim, dtype=dtype)
         flops = attention_flops(args.batch, args.heads, n, args.head_dim, args.causal)
         for name, fn in IMPLS.items():
+            if name == "fused_noskip" and not args.causal:
+                continue
             ms, mib = measure(fn, q, k, v, args.causal)
+            cfg = str(best_config()) if name.startswith("fused") and ms else ""
             tflops = flops / (ms * 1e-3) / 1e12 if ms and ms != float("inf") else None
             rows.append(dict(
                 gpu=gpu, impl=name, seq_len=n, batch=args.batch, heads=args.heads,
                 head_dim=args.head_dim, dtype=args.dtype, causal=args.causal,
-                ms=ms, tflops=tflops, peak_mib=mib,
+                ms=ms, tflops=tflops, peak_mib=mib, config=cfg,
             ))
             ms_s = "n/a" if ms is None else ("OOM" if ms == float("inf") else f"{ms:8.3f} ms")
             tf_s = f"{tflops:7.1f} TFLOP/s" if tflops else ""
-            print(f"N={n:6d}  {name:6s} {ms_s:>12s}  {tf_s}")
+            print(f"N={n:6d}  {name:12s} {ms_s:>12s}  {tf_s}")
         del q, k, v
         torch.cuda.empty_cache()
 

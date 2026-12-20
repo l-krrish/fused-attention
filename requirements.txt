@@ -3,5 +3,6 @@
 torch>=2.7
 triton>=3.3
 pytest
+numpy
 pandas
 matplotlib

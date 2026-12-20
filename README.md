@@ -38,6 +38,8 @@ tests/
   test_correctness.py   # compares every implementation with PyTorch SDPA
 bench/
   bench_attention.py    # latency, TFLOP/s and peak memory → results/*.csv
+  max_seq_len.py        # longest sequence each implementation fits in memory
+  plot.py               # latency and memory plots from the CSVs
 scripts/
   env_check.py          # prints GPU, compute capability, torch/triton/CUDA versions
   slurm/bench.sbatch    # cluster job for tests and benchmarks
@@ -54,7 +56,9 @@ pip install -e .
 python scripts/env_check.py          # verify GPU and versions
 pytest -q                            # correctness tests (GPU)
 TRITON_INTERPRET=1 pytest -q         # same tests on CPU, no GPU needed (fp32, short sequences)
-python bench/bench_attention.py      # benchmarks → results/
+python bench/bench_attention.py --dtype bf16 --causal   # benchmarks → results/
+python bench/max_seq_len.py --dtype bf16                # memory limit sweep
+python bench/plot.py results/bench_*.csv                # plots
 ```
 
 On the cluster:
@@ -71,7 +75,8 @@ sbatch scripts/slurm/bench.sbatch
 - [x] Correctness vs. SDPA in the Triton CPU interpreter (fp32, odd sequence lengths, non-contiguous inputs)
 - [ ] Correctness on the GPU across sequence lengths up to 4096, head dims 64/128, fp32/fp16/bf16
 - [ ] fp16 / bf16 inputs with fp32 accumulation
-- [ ] Block-size and `num_warps` autotuning
+- [x] Autotuning of block sizes, `num_warps` and pipeline stages (10 candidate tilings)
+- [x] Switch to run causal attention without tile skipping, to measure what skipping saves
 - [ ] Benchmarks: naive vs. this kernel vs. PyTorch SDPA
 - [ ] Profiling notes (PyTorch profiler / Nsight Compute)
 - [ ] Stretch: CUDA C++ port of the core kernel

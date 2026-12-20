@@ -5,7 +5,7 @@
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=32G
-#SBATCH --time=01:00:00
+#SBATCH --time=02:00:00
 #SBATCH --output=results/slurm-%j.out
 
 set -euo pipefail
@@ -22,3 +22,6 @@ for dtype in fp16 bf16; do
   python bench/bench_attention.py --dtype "$dtype"
   python bench/bench_attention.py --dtype "$dtype" --causal
 done
+
+python bench/max_seq_len.py --dtype bf16
+python bench/plot.py results/bench_*.csv

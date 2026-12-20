@@ -19,12 +19,14 @@ The softmax uses exp2 with log2(e) folded into the scale, which is cheaper on GP
 """
 
 import math
+import os
 
 import torch
 import triton
 import triton.language as tl
 
 LOG2E = 1.4426950408889634
+INTERPRET = os.environ.get("TRITON_INTERPRET") == "1"
 
 
 @triton.jit
@@ -40,6 +42,7 @@ def _attn_fwd(
     BLOCK_M: tl.constexpr,
     BLOCK_N: tl.constexpr,
     CAUSAL: tl.constexpr,
+    SKIP_MASKED: tl.constexpr,
     IEEE: tl.constexpr,
 ):
     start_m = tl.program_id(0)
@@ -65,7 +68,7 @@ def _attn_fwd(
     acc = tl.zeros([BLOCK_M, HEAD_DIM], dtype=tl.float32)
 
     # Causal: K/V tiles that start past this Q tile's last row are fully masked; skip them.
-    if CAUSAL:
+    if CAUSAL and SKIP_MASKED:
         hi = tl.minimum((start_m + 1) * BLOCK_M, N_CTX)
     else:
         hi = N_CTX
@@ -107,20 +110,56 @@ def _attn_fwd(
              acc.to(O.dtype.element_ty), mask=row_ok)
 
 
+# Candidate tilings for autotuning. Configs that do not fit the GPU's shared memory
+# or registers are skipped by Triton's autotuner.
+_CONFIGS = [
+    triton.Config({"BLOCK_M": bm, "BLOCK_N": bn}, num_warps=w, num_stages=st)
+    for bm, bn, w, st in [
+        (64, 32, 4, 2),
+        (64, 64, 4, 2),
+        (64, 64, 4, 3),
+        (64, 64, 8, 4),
+        (64, 128, 4, 3),
+        (128, 32, 4, 2),
+        (128, 64, 4, 3),
+        (128, 64, 8, 3),
+        (128, 64, 8, 4),
+        (128, 128, 8, 3),
+    ]
+]
+
+_attn_fwd_tuned = triton.autotune(
+    configs=_CONFIGS,
+    key=["N_CTX", "HEAD_DIM", "CAUSAL", "SKIP_MASKED", "IEEE"],
+)(_attn_fwd)
+
+
+def best_config():
+    """Tiling chosen by the most recent autotuned call (None before the first one)."""
+    return _attn_fwd_tuned.best_config
+
+
 def fused_attention(
     q: torch.Tensor,
     k: torch.Tensor,
     v: torch.Tensor,
     causal: bool = False,
     sm_scale: float | None = None,
+    autotune: bool = True,
     block_m: int = 64,
     block_n: int | None = None,
     num_warps: int = 4,
     num_stages: int = 2,
+    skip_masked: bool = True,
 ) -> torch.Tensor:
     """Fused attention forward. Same interface as naive_attention.
 
     q, k, v: (batch, heads, seq_len, head_dim), same dtype, same seq_len.
+    autotune: pick the tiling by timing the candidates on the first call for each
+        shape. With autotune=False (and always in the CPU interpreter) the fixed
+        block_m / block_n / num_warps / num_stages are used instead.
+    skip_masked: with causal=True, skip K/V tiles that are fully masked. Turning it
+        off still gives the right answer; it exists to measure what skipping saves.
     """
     assert q.shape == k.shape == v.shape, "self-attention only: q, k, v must match"
     assert q.dtype == k.dtype == v.dtype
@@ -129,23 +168,25 @@ def fused_attention(
 
     if sm_scale is None:
         sm_scale = 1.0 / math.sqrt(head_dim)
-    if block_n is None:
-        # fp32 tiles are twice the size; keep shared memory in budget at d=128.
-        block_n = 32 if (q.dtype == torch.float32 and head_dim == 128) else 64
 
     o = torch.empty_like(q)
-    grid = (triton.cdiv(n_ctx, block_m), batch * heads)
-    _attn_fwd[grid](
+    args = (
         q, k, v, o,
         sm_scale * LOG2E,
         *q.stride(), *k.stride(), *v.stride(), *o.stride(),
         heads, n_ctx,
-        HEAD_DIM=head_dim,
-        BLOCK_M=block_m,
-        BLOCK_N=block_n,
-        CAUSAL=causal,
-        IEEE=q.dtype == torch.float32,
-        num_warps=num_warps,
-        num_stages=num_stages,
     )
+    flags = dict(HEAD_DIM=head_dim, CAUSAL=causal, SKIP_MASKED=skip_masked,
+                 IEEE=q.dtype == torch.float32)
+
+    if autotune and not INTERPRET:
+        grid = lambda meta: (triton.cdiv(n_ctx, meta["BLOCK_M"]), batch * heads)
+        _attn_fwd_tuned[grid](*args, **flags)
+    else:
+        if block_n is None:
+            # fp32 tiles are twice the size; keep shared memory in budget at d=128.
+            block_n = 32 if (q.dtype == torch.float32 and head_dim == 128) else 64
+        grid = (triton.cdiv(n_ctx, block_m), batch * heads)
+        _attn_fwd[grid](*args, BLOCK_M=block_m, BLOCK_N=block_n,
+                        num_warps=num_warps, num_stages=num_stages, **flags)
     return o

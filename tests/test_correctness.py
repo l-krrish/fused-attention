@@ -78,3 +78,15 @@ def test_fused_non_contiguous():
     torch.testing.assert_close(
         fused_attention(q, k, v), reference(q, k, v, False), atol=1e-4, rtol=1e-4
     )
+
+
+@pytest.mark.parametrize("seq_len", [37, 257])
+def test_causal_without_tile_skipping(seq_len):
+    """Masking alone (no tile skipping) must give the same answer."""
+    q, k, v = qkv(seq_len, 64, torch.float32)
+    torch.testing.assert_close(
+        fused_attention(q, k, v, causal=True, skip_masked=False),
+        reference(q, k, v, True),
+        atol=1e-4,
+        rtol=1e-4,
+    )
