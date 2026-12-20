@@ -12,7 +12,7 @@ set -euo pipefail
 cd "$SLURM_SUBMIT_DIR"
 
 # module load cuda/12.8        # if your cluster uses modules
-# source .venv/bin/activate    # or conda activate fattn
+source .venv/bin/activate      # or: conda activate fattn
 
 nvidia-smi
 python scripts/env_check.py
@@ -22,6 +22,10 @@ for dtype in fp16 bf16; do
   python bench/bench_attention.py --dtype "$dtype"
   python bench/bench_attention.py --dtype "$dtype" --causal
 done
+
+# FP8 vs bf16 (FP8 tensor cores need sm_89+)
+python bench/bench_attention.py --dtype bf16 --fp8 --only fused sdpa fused_fp8 fused_fp8_pv
+python bench/bench_attention.py --dtype bf16 --causal --fp8 --only fused sdpa fused_fp8 fused_fp8_pv
 
 python bench/max_seq_len.py --dtype bf16
 python bench/plot.py results/bench_*.csv

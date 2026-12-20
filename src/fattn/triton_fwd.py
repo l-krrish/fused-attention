@@ -33,6 +33,7 @@ INTERPRET = os.environ.get("TRITON_INTERPRET") == "1"
 def _attn_fwd(
     Q, K, V, O,
     qk_scale,
+    v_scale,
     stride_qb, stride_qh, stride_qm, stride_qd,
     stride_kb, stride_kh, stride_kn, stride_kd,
     stride_vb, stride_vh, stride_vn, stride_vd,
@@ -44,6 +45,7 @@ def _attn_fwd(
     CAUSAL: tl.constexpr,
     SKIP_MASKED: tl.constexpr,
     IEEE: tl.constexpr,
+    PV_FP16: tl.constexpr = False,
 ):
     start_m = tl.program_id(0)
     off_bh = tl.program_id(1)
@@ -100,12 +102,15 @@ def _attn_fwd(
                     mask=cols[:, None] < N_CTX, other=0.0)
         if IEEE:
             pv = tl.dot(p.to(v.dtype), v, input_precision="ieee")
+        elif PV_FP16:
+            # FP8 inputs: keep the probabilities in fp16 for P @ V (more accurate).
+            pv = tl.dot(p.to(tl.float16), v.to(tl.float16))
         else:
             pv = tl.dot(p.to(v.dtype), v)
         acc = acc * alpha[:, None] + pv
         m_i = m_new
 
-    acc = acc / l_i[:, None]
+    acc = acc / l_i[:, None] * v_scale
     tl.store(o_base + offs_m[:, None] * stride_om + offs_d[None, :] * stride_od,
              acc.to(O.dtype.element_ty), mask=row_ok)
 
@@ -170,14 +175,22 @@ def fused_attention(
         sm_scale = 1.0 / math.sqrt(head_dim)
 
     o = torch.empty_like(q)
+    return _launch(q, k, v, o, sm_scale * LOG2E, 1.0, causal, skip_masked, autotune,
+                   block_m, block_n, num_warps, num_stages)
+
+
+def _launch(q, k, v, o, qk_scale, v_scale, causal, skip_masked, autotune,
+            block_m=64, block_n=None, num_warps=4, num_stages=2, pv_fp16=False):
+    batch, heads, n_ctx, head_dim = q.shape
     args = (
         q, k, v, o,
-        sm_scale * LOG2E,
+        qk_scale,
+        v_scale,
         *q.stride(), *k.stride(), *v.stride(), *o.stride(),
         heads, n_ctx,
     )
     flags = dict(HEAD_DIM=head_dim, CAUSAL=causal, SKIP_MASKED=skip_masked,
-                 IEEE=q.dtype == torch.float32)
+                 IEEE=q.dtype == torch.float32, PV_FP16=pv_fp16)
 
     if autotune and not INTERPRET:
         grid = lambda meta: (triton.cdiv(n_ctx, meta["BLOCK_M"]), batch * heads)
@@ -190,3 +203,56 @@ def fused_attention(
         _attn_fwd[grid](*args, BLOCK_M=block_m, BLOCK_N=block_n,
                         num_warps=num_warps, num_stages=num_stages, **flags)
     return o
+
+
+# ---------------------------------------------------------------------------
+# FP8 (e4m3) path. Blackwell and Ada tensor cores multiply FP8 at twice the bf16 rate.
+# Q, K and V are stored in FP8 with one scale per tensor; both matmuls run in FP8
+# with fp32 accumulation (the softmax probabilities are cast to FP8 for P @ V);
+# the output comes back in bf16/fp16.
+
+FP8 = torch.float8_e4m3fn
+FP8_MAX = 448.0  # largest finite e4m3 value
+
+
+def quantize_fp8(x: torch.Tensor):
+    """Per-tensor FP8 e4m3 quantization: returns (x_fp8, scale) with x ~= x_fp8 * scale."""
+    scale = x.detach().abs().amax().float().clamp(min=1e-12) / FP8_MAX
+    return (x.float() / scale).to(FP8), scale.item()
+
+
+def fused_attention_fp8_quantized(
+    q8: torch.Tensor, k8: torch.Tensor, v8: torch.Tensor,
+    q_scale: float, k_scale: float, v_scale: float,
+    causal: bool = False,
+    sm_scale: float | None = None,
+    out_dtype: torch.dtype = torch.bfloat16,
+    autotune: bool = True,
+    skip_masked: bool = True,
+    pv_fp8: bool = False,
+) -> torch.Tensor:
+    """Fused attention on inputs that are already FP8 (e.g. an FP8 KV cache).
+
+    pv_fp8: also run P @ V in FP8 (probabilities rounded to e4m3). Faster, but
+        e4m3's 3 mantissa bits make it noticeably less accurate; by default P @ V
+        runs in fp16 and only Q @ K^T uses FP8 tensor cores.
+    """
+    assert q8.dtype == k8.dtype == v8.dtype == FP8
+    assert q8.shape == k8.shape == v8.shape
+    head_dim = q8.shape[-1]
+    assert head_dim in (32, 64, 128), "FP8 path needs head_dim 32, 64 or 128"
+    if sm_scale is None:
+        sm_scale = 1.0 / math.sqrt(head_dim)
+    o = torch.empty(q8.shape, dtype=out_dtype, device=q8.device)
+    # Dequantization of Q and K folds into the softmax scale; V's into the output.
+    return _launch(q8, k8, v8, o, sm_scale * q_scale * k_scale * LOG2E, v_scale,
+                   causal, skip_masked, autotune, block_m=64, block_n=64,
+                   pv_fp16=not pv_fp8)
+
+
+def fused_attention_fp8(q, k, v, causal=False, sm_scale=None, autotune=True, pv_fp8=False):
+    """Quantize bf16/fp16 Q, K, V to FP8, then run the FP8 kernel. Output in q's dtype."""
+    (q8, qs), (k8, ks), (v8, vs) = quantize_fp8(q), quantize_fp8(k), quantize_fp8(v)
+    return fused_attention_fp8_quantized(q8, k8, v8, qs, ks, vs, causal=causal,
+                                         sm_scale=sm_scale, out_dtype=q.dtype,
+                                         autotune=autotune, pv_fp8=pv_fp8)

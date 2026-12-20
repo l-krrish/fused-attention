@@ -15,7 +15,15 @@ import torch
 import torch.nn.functional as F
 from triton.testing import do_bench
 
-from fattn import attention_flops, best_config, fused_attention, make_qkv, naive_attention
+from fattn import (
+    attention_flops,
+    best_config,
+    fused_attention,
+    fused_attention_fp8_quantized,
+    make_qkv,
+    naive_attention,
+    quantize_fp8,
+)
 from fattn.cuda_ext import fused_attention_cuda
 
 DTYPES = {"fp32": torch.float32, "fp16": torch.float16, "bf16": torch.bfloat16}
@@ -60,6 +68,9 @@ def main():
     p.add_argument("--seq-lens", type=int, nargs="+", default=[512, 1024, 2048, 4096, 8192, 16384])
     p.add_argument("--dtype", choices=DTYPES, default="fp16")
     p.add_argument("--causal", action="store_true")
+    p.add_argument("--fp8", action="store_true",
+                   help="also time the FP8 kernel (needs an sm_89+ GPU)")
+    p.add_argument("--only", nargs="+", help="only these implementations")
     p.add_argument("--out", type=Path, default=Path("results"))
     args = p.parse_args()
 
@@ -67,19 +78,31 @@ def main():
     gpu = torch.cuda.get_device_name()
     args.out.mkdir(exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    path = args.out / f"bench_{args.dtype}_{'causal' if args.causal else 'full'}_{stamp}.csv"
+    tag = "_fp8" if args.fp8 else ""
+    path = args.out / f"bench_{args.dtype}_{'causal' if args.causal else 'full'}{tag}_{stamp}.csv"
 
     rows = []
     for n in args.seq_lens:
         q, k, v = make_qkv(args.batch, args.heads, n, args.head_dim, dtype=dtype)
         flops = attention_flops(args.batch, args.heads, n, args.head_dim, args.causal)
-        for name, fn in IMPLS.items():
+        impls = dict(IMPLS)
+        if args.fp8:
+            # Inputs quantized once, outside the timed region (as with an FP8 KV cache).
+            q8 = [quantize_fp8(x) for x in (q, k, v)]
+            (a, sa), (b, sb), (c8, sc) = q8
+            impls["fused_fp8"] = lambda q_, k_, v_, c: fused_attention_fp8_quantized(
+                a, b, c8, sa, sb, sc, causal=c, out_dtype=dtype)
+            impls["fused_fp8_pv"] = lambda q_, k_, v_, c: fused_attention_fp8_quantized(
+                a, b, c8, sa, sb, sc, causal=c, out_dtype=dtype, pv_fp8=True)
+        for name, fn in impls.items():
             if name == "fused_noskip" and not args.causal:
                 continue
             if name == "naive_lowp" and dtype == torch.float32:
                 continue
+            if args.only and name not in args.only:
+                continue
             ms, mib = measure(fn, q, k, v, args.causal)
-            cfg = str(best_config()) if name.startswith("fused") and ms else ""
+            cfg = str(best_config()) if name.startswith("fused") and name != "fused_cuda" and ms else ""
             tflops = flops / (ms * 1e-3) / 1e12 if ms and ms != float("inf") else None
             rows.append(dict(
                 gpu=gpu, impl=name, seq_len=n, batch=args.batch, heads=args.heads,
