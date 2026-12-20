@@ -42,7 +42,11 @@ bench/
   plot.py               # latency and memory plots from the CSVs
 scripts/
   env_check.py          # prints GPU, compute capability, torch/triton/CUDA versions
+  profile_torch.py      # per-kernel time breakdown, naive vs. fused (PyTorch profiler)
+  ncu_target.py         # one attention call for Nsight Compute to profile
+  summarize_ncu.py      # DRAM traffic and compute- vs. memory-bound from ncu output
   slurm/bench.sbatch    # cluster job for tests and benchmarks
+  slurm/profile.sbatch  # cluster job for profiling
 csrc/                   # CUDA C++ port (stretch goal)
 results/                # benchmark CSVs and plots
 ```
@@ -64,7 +68,8 @@ python bench/plot.py results/bench_*.csv                # plots
 On the cluster:
 
 ```bash
-sbatch scripts/slurm/bench.sbatch
+sbatch scripts/slurm/bench.sbatch     # tests, benchmarks, plots
+sbatch scripts/slurm/profile.sbatch   # PyTorch profiler + Nsight Compute
 ```
 
 ## Roadmap
@@ -78,7 +83,7 @@ sbatch scripts/slurm/bench.sbatch
 - [x] Autotuning of block sizes, `num_warps` and pipeline stages (10 candidate tilings)
 - [x] Switch to run causal attention without tile skipping, to measure what skipping saves
 - [x] Benchmarks: naive vs. this kernel vs. PyTorch SDPA
-- [ ] Profiling notes (PyTorch profiler / Nsight Compute)
+- [x] Profiling notes (PyTorch profiler; Nsight Compute blocked on the cluster)
 - [ ] Stretch: CUDA C++ port of the core kernel
 - [ ] Stretch: FP8 inputs on Blackwell
 
@@ -120,6 +125,21 @@ Caveats: one GPU, one batch/head shape, one run each; PyTorch chose its own SDPA
 
 ![bf16 causal latency](results/bench_bf16_causal_20261220-150506_latency.png)
 ![bf16 memory](results/bench_bf16_full_20261220-150449_memory.png)
+
+### Profiling
+
+PyTorch profiler, bf16, 4,096 tokens, no mask, 10 calls each ([`results/profile_torch_*.txt`](results/)). Nsight Compute could not run: the cluster blocks GPU performance counters for regular users (`ERR_NVGPUCTRPERM`).
+
+| | Naive | Fused |
+|---|---:|---:|
+| Kernel launches per call | 9 | 1 |
+| GPU time per call | 27.9 ms | 1.53 ms |
+| Time in matmuls (Q·Kᵀ, P·V) | 56% (fp32, CUDA cores) | all inside the one kernel |
+| Time in softmax | 21% | — |
+| Time in elementwise passes (scaling, dtype casts) | 23% | — |
+
+- **The memory traffic alone costs 8× the whole fused kernel.** Softmax and the elementwise passes do almost no arithmetic; they stream the N×N score matrix (4 × 16 × 4096² values, 4.3 GB in fp32) to and from GPU memory. Together they take 12.3 ms per call, against 1.53 ms for the entire fused kernel.
+- **Caveat on the naive speedup.** The naive baseline upcasts to fp32 for a stable reference, so its matmuls run as fp32 SIMT GEMMs (`cutlass_80_simt_sgemm`) on CUDA cores, not tensor cores. Part of the 17× speedup therefore comes from using tensor cores, not only from fusion. The comparison with PyTorch SDPA, which uses tensor cores and fused attention, is the like-for-like one.
 
 ## References
 

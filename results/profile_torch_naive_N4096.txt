@@ -1,0 +1,18 @@
+naive | N=4096 bf16 full | NVIDIA RTX PRO 6000 Blackwell Server Edition | 10 iterations
+-------------------------------------------------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  
+                                                   Name    Self CPU %      Self CPU   CPU total %     CPU total  CPU time avg     Self CUDA   Self CUDA %    CUDA total  CUDA time avg    # of Calls  
+-------------------------------------------------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  
+void cutlass::Kernel2<cutlass_80_simt_sgemm_128x32_8...         0.00%       0.000us         0.00%       0.000us       0.000us      95.993ms        34.43%      95.993ms       9.599ms            10  
+void cutlass::Kernel2<cutlass_80_simt_sgemm_128x32_8...         0.00%       0.000us         0.00%       0.000us       0.000us      60.365ms        21.65%      60.365ms       6.037ms            10  
+void at::native::(anonymous namespace)::cunn_SoftMax...         0.00%       0.000us         0.00%       0.000us       0.000us      58.610ms        21.02%      58.610ms       5.861ms            10  
+void at::native::vectorized_elementwise_kernel<4, at...         0.00%       0.000us         0.00%       0.000us       0.000us      58.498ms        20.98%      58.498ms       2.925ms            20  
+void at::native::unrolled_elementwise_kernel<at::nat...         0.00%       0.000us         0.00%       0.000us       0.000us       4.248ms         1.52%       4.248ms     141.606us            30  
+void at::native::vectorized_elementwise_kernel<4, at...         0.00%       0.000us         0.00%       0.000us       0.000us       1.083ms         0.39%       1.083ms     108.346us            10  
+                                       cudaLaunchKernel         0.10%     284.278us         0.47%       1.307ms      18.671us       0.000us         0.00%       0.000us       0.000us            70  
+                                Activity Buffer Request         0.37%       1.023ms         0.37%       1.023ms       1.023ms       0.000us         0.00%       0.000us       0.000us             1  
+                                 cudaDeviceGetAttribute         0.00%       6.229us         0.00%       6.229us       0.311us       0.000us         0.00%       0.000us       0.000us            20  
+                                         cuLaunchKernel         0.02%      68.279us         0.02%      68.279us       3.414us       0.000us         0.00%       0.000us       0.000us            20  
+                                  cudaDeviceSynchronize        99.50%     277.579ms        99.50%     277.579ms     138.790ms       0.000us         0.00%       0.000us       0.000us             2  
+-------------------------------------------------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  
+Self CPU time total: 278.961ms
+Self CUDA time total: 278.798ms
