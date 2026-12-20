@@ -19,8 +19,8 @@ export CUDA_MPS_ACTIVE_THREAD_PERCENTAGE=100
 N=4096
 python scripts/profile_torch.py --seq-len "$N"
 
-# Nsight Compute: look on PATH, then in the usual CUDA install locations.
-NCU=$(command -v ncu || ls /usr/local/cuda*/bin/ncu /opt/nvidia/nsight-compute/*/ncu 2>/dev/null | head -1)
+# Nsight Compute: prefer the CUDA toolkit's copy (newest), then PATH, then other installs.
+NCU=$(ls /usr/local/cuda/bin/ncu 2>/dev/null || command -v ncu || ls /usr/local/cuda*/bin/ncu /opt/nvidia/nsight-compute/*/ncu 2>/dev/null | head -1)
 if [ -z "$NCU" ]; then
   echo "ncu not found; skipping Nsight Compute (try: module load cuda)."
   exit 0
