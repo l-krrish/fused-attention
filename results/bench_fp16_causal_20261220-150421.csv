@@ -1,0 +1,25 @@
+gpu,impl,seq_len,batch,heads,head_dim,dtype,causal,ms,tflops,peak_mib,config
+NVIDIA RTX PRO 6000 Blackwell Server Edition,naive,512,4,16,128,fp16,True,0.4718155424306347,9.10306446005101,160.25,
+NVIDIA RTX PRO 6000 Blackwell Server Edition,fused,512,4,16,128,fp16,True,0.04941288053112872,86.91999433820281,8.0,"BLOCK_M: 128, BLOCK_N: 64, num_warps: 8, num_ctas: 1, num_stages: 3, maxnreg: None"
+NVIDIA RTX PRO 6000 Blackwell Server Edition,sdpa,512,4,16,128,fp16,True,0.057759376912018955,74.35965423488277,8.1259765625,
+NVIDIA RTX PRO 6000 Blackwell Server Edition,fused_noskip,512,4,16,128,fp16,True,0.05822924238725983,73.75962866622683,8.0,"BLOCK_M: 128, BLOCK_N: 64, num_warps: 8, num_ctas: 1, num_stages: 3, maxnreg: None"
+NVIDIA RTX PRO 6000 Blackwell Server Edition,naive,1024,4,16,128,fp16,True,2.60162310467826,6.603519607858271,577.0,
+NVIDIA RTX PRO 6000 Blackwell Server Edition,fused,1024,4,16,128,fp16,True,0.10413389958731539,164.97864050116385,16.0,"BLOCK_M: 128, BLOCK_N: 64, num_warps: 8, num_ctas: 1, num_stages: 3, maxnreg: None"
+NVIDIA RTX PRO 6000 Blackwell Server Edition,sdpa,1024,4,16,128,fp16,True,0.11408086682896357,150.59378195080708,16.2509765625,
+NVIDIA RTX PRO 6000 Blackwell Server Edition,fused_noskip,1024,4,16,128,fp16,True,0.13906767507931134,123.53603505776731,16.0,"BLOCK_M: 128, BLOCK_N: 64, num_warps: 8, num_ctas: 1, num_stages: 3, maxnreg: None"
+NVIDIA RTX PRO 6000 Blackwell Server Edition,naive,2048,4,16,128,fp16,True,9.958236482408312,6.900767706952547,2180.0,
+NVIDIA RTX PRO 6000 Blackwell Server Edition,fused,2048,4,16,128,fp16,True,0.2883332142363424,238.3335437715881,32.0,"BLOCK_M: 128, BLOCK_N: 64, num_warps: 8, num_ctas: 1, num_stages: 3, maxnreg: None"
+NVIDIA RTX PRO 6000 Blackwell Server Edition,sdpa,2048,4,16,128,fp16,True,0.29991160660581206,229.13243509885646,32.5009765625,
+NVIDIA RTX PRO 6000 Blackwell Server Edition,fused_noskip,2048,4,16,128,fp16,True,0.46306080924221343,148.40270514029802,32.0,"BLOCK_M: 128, BLOCK_N: 64, num_warps: 8, num_ctas: 1, num_stages: 3, maxnreg: None"
+NVIDIA RTX PRO 6000 Blackwell Server Edition,naive,4096,4,16,128,fp16,True,38.91838455200195,7.062932084879159,8464.0,
+NVIDIA RTX PRO 6000 Blackwell Server Edition,fused,4096,4,16,128,fp16,True,0.9436000041339708,291.30765763007906,64.0,"BLOCK_M: 128, BLOCK_N: 64, num_warps: 8, num_ctas: 1, num_stages: 3, maxnreg: None"
+NVIDIA RTX PRO 6000 Blackwell Server Edition,sdpa,4096,4,16,128,fp16,True,0.9513483938280043,288.93506177895074,65.0009765625,
+NVIDIA RTX PRO 6000 Blackwell Server Edition,fused_noskip,4096,4,16,128,fp16,True,1.6614016077735207,165.44940468209228,64.0,"BLOCK_M: 128, BLOCK_N: 32, num_warps: 4, num_ctas: 1, num_stages: 2, maxnreg: None"
+NVIDIA RTX PRO 6000 Blackwell Server Edition,naive,8192,4,16,128,fp16,True,157.23175048828125,6.992936378062829,33344.0,
+NVIDIA RTX PRO 6000 Blackwell Server Edition,fused,8192,4,16,128,fp16,True,3.514146363293683,312.8815689809423,128.0,"BLOCK_M: 128, BLOCK_N: 64, num_warps: 8, num_ctas: 1, num_stages: 3, maxnreg: None"
+NVIDIA RTX PRO 6000 Blackwell Server Edition,sdpa,8192,4,16,128,fp16,True,3.496164736924348,314.49079505997884,130.0009765625,
+NVIDIA RTX PRO 6000 Blackwell Server Edition,fused_noskip,8192,4,16,128,fp16,True,6.518444760640462,168.6769878629713,128.0,"BLOCK_M: 128, BLOCK_N: 32, num_warps: 4, num_ctas: 1, num_stages: 2, maxnreg: None"
+NVIDIA RTX PRO 6000 Blackwell Server Edition,naive,16384,4,16,128,fp16,True,inf,,inf,
+NVIDIA RTX PRO 6000 Blackwell Server Edition,fused,16384,4,16,128,fp16,True,13.365589300791422,329.05743339304735,256.0,"BLOCK_M: 128, BLOCK_N: 64, num_warps: 8, num_ctas: 1, num_stages: 3, maxnreg: None"
+NVIDIA RTX PRO 6000 Blackwell Server Edition,sdpa,16384,4,16,128,fp16,True,13.46223531450544,326.6951147678383,260.0009765625,
+NVIDIA RTX PRO 6000 Blackwell Server Edition,fused_noskip,16384,4,16,128,fp16,True,25.937578837076824,169.5627235961266,256.0,"BLOCK_M: 128, BLOCK_N: 32, num_warps: 4, num_ctas: 1, num_stages: 2, maxnreg: None"

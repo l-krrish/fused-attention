@@ -1,0 +1,4 @@
+gpu,impl,dtype,batch,heads,head_dim,max_seq_len,peak_mib_at_max,hit_limit
+NVIDIA RTX PRO 6000 Blackwell Server Edition,naive,bf16,4,16,128,8192,33280.0,False
+NVIDIA RTX PRO 6000 Blackwell Server Edition,fused,bf16,4,16,128,262144,4096.0,True
+NVIDIA RTX PRO 6000 Blackwell Server Edition,sdpa,bf16,4,16,128,262144,4160.0009765625,True

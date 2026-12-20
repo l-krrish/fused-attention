@@ -77,7 +77,8 @@ def main():
         df["peak_mib"] = pd.to_numeric(df["peak_mib"], errors="coerce")
         r = df.iloc[0]
         mode = "causal" if str(r.causal) == "True" else "full"
-        subtitle = (f"{r['gpu']} · {r['dtype']} · {mode} · "
+        gpu = str(r["gpu"]).replace("NVIDIA ", "").replace(" Server Edition", "")
+        subtitle = (f"{gpu} · {r['dtype']} · {mode} · "
                     f"batch {r.batch}, {r.heads} heads, head dim {r.head_dim}")
         stem = csv_path.with_suffix("")
         plot(df, "ms", "Latency (ms, log scale)", f"Attention latency\n{subtitle}",

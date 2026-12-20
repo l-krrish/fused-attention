@@ -2,7 +2,7 @@
 
 A FlashAttention-style fused attention forward kernel, written in Triton (with a CUDA C++ port planned), benchmarked against a naive PyTorch baseline and PyTorch's `scaled_dot_product_attention` (SDPA).
 
-> **Status: work in progress.** The fused Triton forward kernel (online softmax, causal masking with tile skipping) passes the correctness suite in Triton's CPU interpreter. GPU validation and benchmarks on the RTX PRO 6000 Blackwell are next. Every number in this README will come from a real run; there are no projected results.
+> **Status:** the fused Triton forward kernel passes all 147 correctness tests on an RTX PRO 6000 Blackwell and is benchmarked below. Profiling notes and a CUDA C++ port are next. Every number here comes from a real run.
 
 ## Why
 
@@ -73,22 +73,53 @@ sbatch scripts/slurm/bench.sbatch
 - [x] Triton forward kernel: tiled Q/K/V with online softmax
 - [x] Causal masking, skipping fully masked K/V tiles
 - [x] Correctness vs. SDPA in the Triton CPU interpreter (fp32, odd sequence lengths, non-contiguous inputs)
-- [ ] Correctness on the GPU across sequence lengths up to 4096, head dims 64/128, fp32/fp16/bf16
-- [ ] fp16 / bf16 inputs with fp32 accumulation
+- [x] Correctness on the GPU: 147 tests across sequence lengths up to 4096, head dims 64/128, fp32/fp16/bf16
+- [x] fp16 / bf16 inputs with fp32 accumulation
 - [x] Autotuning of block sizes, `num_warps` and pipeline stages (10 candidate tilings)
 - [x] Switch to run causal attention without tile skipping, to measure what skipping saves
-- [ ] Benchmarks: naive vs. this kernel vs. PyTorch SDPA
+- [x] Benchmarks: naive vs. this kernel vs. PyTorch SDPA
 - [ ] Profiling notes (PyTorch profiler / Nsight Compute)
 - [ ] Stretch: CUDA C++ port of the core kernel
 - [ ] Stretch: FP8 inputs on Blackwell
 
 ## Results
 
-_To be filled in from runs on the RTX PRO 6000 Blackwell._
+NVIDIA RTX PRO 6000 Blackwell Server Edition (sm_120, 188 SMs, 95 GiB), PyTorch 2.11 (CUDA 12.8), Triton 3.6. Batch 4, 16 heads, head dim 128. Median latency from `triton.testing.do_bench`, one run per configuration. Raw data in [`results/`](results/).
 
-| Seq len | Causal | dtype | Naive (ms) | Fused (ms) | SDPA (ms) | Fused TFLOP/s | Peak mem naive → fused |
-|---|---|---|---|---|---|---|---|
-| | | | | | | | |
+### bf16, causal
+
+| Seq len | Naive (ms) | Fused (ms) | SDPA (ms) | Fused TFLOP/s | Speedup vs naive | Fused vs SDPA | Peak memory, naive → fused |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 512 | 0.472 | 0.049 | 0.058 | 87 | 9.5× | 1.17× faster | 160 → 8 MiB |
+| 1,024 | 2.60 | 0.104 | 0.114 | 166 | 25× | 1.10× faster | 577 → 16 MiB |
+| 2,048 | 9.96 | 0.286 | 0.298 | 240 | 35× | 1.04× faster | 2,180 → 32 MiB |
+| 4,096 | 38.9 | 0.933 | 0.944 | 295 | 42× | 1.01× faster | 8,464 → 64 MiB |
+| 8,192 | 157.2 | 3.44 | 3.43 | 319 | 46× | 1.00× (tie) | 33,344 → 128 MiB |
+| 16,384 | out of memory | 13.1 | 13.2 | 335 | — | 1.01× faster | — → 256 MiB |
+
+### bf16, no mask
+
+| Seq len | Naive (ms) | Fused (ms) | SDPA (ms) | Fused TFLOP/s | Speedup vs naive | Fused vs SDPA |
+|---:|---:|---:|---:|---:|---:|---:|
+| 512 | 0.410 | 0.057 | 0.069 | 150 | 7.2× | 1.21× faster |
+| 2,048 | 7.04 | 0.451 | 0.481 | 305 | 16× | 1.07× faster |
+| 8,192 | 107.6 | 6.31 | 6.42 | 349 | 17× | 1.02× faster |
+| 16,384 | out of memory | 25.2 | 25.5 | 349 | — | 1.01× faster |
+
+fp16 results are within about 2% of bf16 (see the CSVs).
+
+### What the numbers show
+
+- **Matches PyTorch SDPA.** From 4k tokens up, the kernel is within ±2% of SDPA in every configuration, and up to 1.21× faster at short sequences. Peak throughput is **349 TFLOP/s** (bf16, 16k tokens).
+- **Memory goes from O(N²) to O(N).** At 8k tokens the naive version needs 33 GB of extra memory; the fused kernel needs 128 MiB, which is just the output tensor (**260× less**).
+- **Longer sequences.** Naive attention runs out of memory above **8,192** tokens. The fused kernel and SDPA both still run at **262,144** tokens, the sweep's upper limit (`bench/max_seq_len.py`, bf16).
+- **Causal tile skipping roughly halves the work.** Skipping fully masked K/V tiles makes causal attention **1.94× faster** at 16k tokens than masking alone (`fused_noskip`), close to the ideal 2×.
+- **Autotuning** picked `BLOCK_M=128, BLOCK_N=64, 8 warps, 3 stages` for most shapes, and `BLOCK_N=32, 4 warps, 2 stages` for long unmasked sequences.
+
+Caveats: one GPU, one batch/head shape, one run each; PyTorch chose its own SDPA backend and the benchmark did not record which one.
+
+![bf16 causal latency](results/bench_bf16_causal_20261220-150506_latency.png)
+![bf16 memory](results/bench_bf16_full_20261220-150449_memory.png)
 
 ## References
 
