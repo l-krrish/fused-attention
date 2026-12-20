@@ -12,6 +12,10 @@ set -uo pipefail
 cd "$SLURM_SUBMIT_DIR"
 source .venv/bin/activate
 
+# The cluster runs jobs through CUDA MPS, capped at 25% of the GPU by default.
+# Ask for the whole GPU so results are comparable (no effect without MPS).
+export CUDA_MPS_ACTIVE_THREAD_PERCENTAGE=100
+
 N=4096
 python scripts/profile_torch.py --seq-len "$N"
 

@@ -1,5 +1,7 @@
 """Print the GPU and software versions; run this first on a new node."""
 
+import os
+
 import torch
 
 print(f"torch        {torch.__version__}")
@@ -31,6 +33,8 @@ print(f"GPU          {props.name}")
 print(f"compute cap  {cc}")
 print(f"memory       {props.total_memory / 2**30:.1f} GiB")
 print(f"SMs          {props.multi_processor_count}")
+mps = os.environ.get("CUDA_MPS_ACTIVE_THREAD_PERCENTAGE")
+print(f"MPS share    {mps + '%' if mps else 'not set (no MPS limit, or the server default)'}")
 print(f"bf16         {torch.cuda.is_bf16_supported()}")
 
 arch_list = torch.cuda.get_arch_list()

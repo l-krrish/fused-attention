@@ -14,6 +14,10 @@ cd "$SLURM_SUBMIT_DIR"
 # module load cuda/12.8        # if your cluster uses modules
 source .venv/bin/activate      # or: conda activate fattn
 
+# The cluster runs jobs through CUDA MPS, capped at 25% of the GPU by default.
+# Ask for the whole GPU so results are comparable (no effect without MPS).
+export CUDA_MPS_ACTIVE_THREAD_PERCENTAGE=100
+
 nvidia-smi
 python scripts/env_check.py
 pytest -q
