@@ -10,11 +10,12 @@ import torch
 import torch.nn.functional as F
 
 from fattn import make_qkv
+from fattn import cuda_ext
 from fattn.cuda_ext import fused_attention_cuda
 
 pytestmark = pytest.mark.skipif(
-    not torch.cuda.is_available() or os.environ.get("TRITON_INTERPRET") == "1",
-    reason="needs a CUDA GPU",
+    os.environ.get("TRITON_INTERPRET") == "1" or not cuda_ext.available(),
+    reason="needs a CUDA GPU and nvcc (see scripts/install_nvcc.sh)",
 )
 
 TOL = {torch.float32: 1e-4, torch.float16: 1e-2, torch.bfloat16: 2e-2}

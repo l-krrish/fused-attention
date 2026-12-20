@@ -5,7 +5,8 @@ On first use the kernel is compiled with nvcc into build/libfattn_cuda_sm<XY>.so
 PyTorch dependency and links the CUDA runtime statically, so any nvcc that supports
 the GPU works (CUDA 12.8+ for Blackwell sm_120), whatever CUDA version PyTorch uses.
 
-nvcc is looked up in $CUDA_HOME/bin, then on PATH, then in /usr/local/cuda/bin.
+nvcc is looked up in $CUDA_HOME/bin, on PATH, in /usr/local/cuda/bin, and finally in
+a pip-installed toolkit inside the current Python environment (scripts/install_nvcc.sh).
 """
 
 import ctypes
@@ -24,17 +25,32 @@ BUILD = ROOT / "build"
 DTYPE_CODE = {torch.float32: 0, torch.float16: 1, torch.bfloat16: 2}
 
 
-def find_nvcc() -> str:
+def _pip_nvcc_candidates():
+    try:
+        import nvidia  # namespace package from the nvidia-* pip wheels
+    except ImportError:
+        return []
+    return [Path(p) / sub / "bin" / "nvcc" for p in nvidia.__path__ for sub in ("cu13", "cuda_nvcc")]
+
+
+def find_nvcc() -> str | None:
+    """Path to nvcc, or None if there is none."""
     candidates = []
     if os.environ.get("CUDA_HOME"):
         candidates.append(Path(os.environ["CUDA_HOME"]) / "bin" / "nvcc")
     if shutil.which("nvcc"):
         candidates.append(Path(shutil.which("nvcc")))
     candidates.append(Path("/usr/local/cuda/bin/nvcc"))
+    candidates += _pip_nvcc_candidates()
     for c in candidates:
         if c.exists():
             return str(c)
-    raise RuntimeError("nvcc not found: set CUDA_HOME or put nvcc on PATH (try: module load cuda)")
+    return None
+
+
+def available() -> bool:
+    """True if the CUDA C++ kernel can be built and run here."""
+    return torch.cuda.is_available() and find_nvcc() is not None
 
 
 @lru_cache(maxsize=None)
@@ -43,8 +59,13 @@ def _lib(major: int, minor: int) -> ctypes.CDLL:
     BUILD.mkdir(exist_ok=True)
     so = BUILD / f"libfattn_cuda_sm{arch}.so"
     if not so.exists() or so.stat().st_mtime < SRC.stat().st_mtime:
+        nvcc = find_nvcc()
+        if nvcc is None:
+            raise RuntimeError(
+                "nvcc not found: try `module load cuda`, set CUDA_HOME, "
+                "or run scripts/install_nvcc.sh")
         cmd = [
-            find_nvcc(), "-O3", "-lineinfo", "-std=c++17", "-shared",
+            nvcc, "-O3", "-lineinfo", "-std=c++17", "-shared",
             "-Xcompiler", "-fPIC", "-cudart", "static",
             f"-gencode=arch=compute_{arch},code=sm_{arch}",
             str(SRC), "-o", str(so),

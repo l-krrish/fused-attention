@@ -32,10 +32,13 @@ Blackwell needs a recent stack: a PyTorch build for **CUDA 12.8 or newer** and a
 ```
 src/fattn/
   naive.py         # reference attention that builds the full N×N matrix (baseline)
-  triton_fwd.py    # fused Triton forward kernel
+  triton_fwd.py    # fused Triton forward kernel, plus the FP8 path
+  cuda_ext.py      # builds and calls the CUDA C++ kernel (ctypes)
   utils.py         # input generation, FLOP counting
 tests/
-  test_correctness.py   # compares every implementation with PyTorch SDPA
+  test_correctness.py   # Triton kernel and naive baselines vs. PyTorch SDPA
+  test_cuda_ext.py      # CUDA C++ kernel vs. PyTorch SDPA
+  test_fp8.py           # FP8 path: kernel error and total error bounds
 bench/
   bench_attention.py    # latency, TFLOP/s and peak memory → results/*.csv
   max_seq_len.py        # longest sequence each implementation fits in memory
@@ -47,7 +50,7 @@ scripts/
   summarize_ncu.py      # DRAM traffic and compute- vs. memory-bound from ncu output
   slurm/bench.sbatch    # cluster job for tests and benchmarks
   slurm/profile.sbatch  # cluster job for profiling
-csrc/                   # CUDA C++ port (stretch goal)
+csrc/attn_fwd.cu        # the same algorithm hand-written in CUDA C++
 results/                # benchmark CSVs and plots
 ```
 
@@ -84,8 +87,10 @@ sbatch scripts/slurm/profile.sbatch   # PyTorch profiler + Nsight Compute
 - [x] Switch to run causal attention without tile skipping, to measure what skipping saves
 - [x] Benchmarks: naive vs. this kernel vs. PyTorch SDPA
 - [x] Profiling notes (PyTorch profiler; Nsight Compute blocked on the cluster)
-- [ ] Stretch: CUDA C++ port of the core kernel
-- [ ] Stretch: FP8 inputs on Blackwell
+- [x] Naive baseline in fp16/bf16 (tensor-core matmuls), to isolate what fusion alone saves
+- [x] CUDA C++ version of the kernel (warp-shuffle reductions, no register spills on sm_120)
+- [x] FP8 (e4m3) path: per-tensor scales, Q·Kᵀ in FP8, P·V in fp16 or FP8
+- [ ] GPU results for the three items above
 
 ## Results
 

@@ -12,6 +12,16 @@ try:
 except ImportError:
     print("triton       NOT INSTALLED")
 
+# nvcc is only needed for the CUDA C++ kernel (csrc/); it must support this GPU.
+import shutil, subprocess  # noqa: E401, E402
+
+nvcc = shutil.which("nvcc")
+if nvcc:
+    out = subprocess.run([nvcc, "--version"], capture_output=True, text=True).stdout
+    print(f"nvcc         {out.strip().splitlines()[-1]} ({nvcc})")
+else:
+    print("nvcc         not found (needed only for the CUDA C++ kernel; try: module load cuda)")
+
 if not torch.cuda.is_available():
     raise SystemExit("No CUDA GPU visible.")
 

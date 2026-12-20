@@ -24,6 +24,7 @@ from fattn import (
     naive_attention,
     quantize_fp8,
 )
+from fattn import cuda_ext
 from fattn.cuda_ext import fused_attention_cuda
 
 DTYPES = {"fp32": torch.float32, "fp16": torch.float16, "bf16": torch.bfloat16}
@@ -100,6 +101,9 @@ def main():
             if name == "naive_lowp" and dtype == torch.float32:
                 continue
             if args.only and name not in args.only:
+                continue
+            if name == "fused_cuda" and not cuda_ext.available():
+                print("skipping fused_cuda: nvcc not found (see scripts/install_nvcc.sh)")
                 continue
             ms, mib = measure(fn, q, k, v, args.causal)
             cfg = str(best_config()) if name.startswith("fused") and name != "fused_cuda" and ms else ""
