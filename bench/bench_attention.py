@@ -21,6 +21,8 @@ DTYPES = {"fp32": torch.float32, "fp16": torch.float16, "bf16": torch.bfloat16}
 
 IMPLS = {
     "naive": lambda q, k, v, c: naive_attention(q, k, v, causal=c),
+    # Same unfused algorithm, but matmuls in the input dtype (tensor cores).
+    "naive_lowp": lambda q, k, v, c: naive_attention(q, k, v, causal=c, upcast=False),
     "fused": lambda q, k, v, c: fused_attention(q, k, v, causal=c),
     "sdpa": lambda q, k, v, c: F.scaled_dot_product_attention(q, k, v, is_causal=c),
     # Causal only: same kernel, but computes every K/V tile and masks instead of skipping.
@@ -70,6 +72,8 @@ def main():
         flops = attention_flops(args.batch, args.heads, n, args.head_dim, args.causal)
         for name, fn in IMPLS.items():
             if name == "fused_noskip" and not args.causal:
+                continue
+            if name == "naive_lowp" and dtype == torch.float32:
                 continue
             ms, mib = measure(fn, q, k, v, args.causal)
             cfg = str(best_config()) if name.startswith("fused") and ms else ""

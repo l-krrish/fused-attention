@@ -15,14 +15,16 @@ import matplotlib.pyplot as plt  # noqa: E402
 import pandas as pd  # noqa: E402
 
 # Fixed color per implementation, so the same line is the same color in every plot.
-COLORS = {"fused": "#257de0", "sdpa": "#f47230", "naive": "#00b894", "fused_noskip": "#f2a600"}
+COLORS = {"fused": "#257de0", "sdpa": "#f47230", "naive": "#00b894", "fused_noskip": "#f2a600",
+          "naive_lowp": "#ee7fac"}
 LABELS = {
     "fused": "Fused (this kernel)",
     "sdpa": "PyTorch SDPA",
-    "naive": "Naive",
+    "naive": "Naive (fp32 matmuls)",
+    "naive_lowp": "Naive (fp16/bf16 matmuls)",
     "fused_noskip": "Fused, no tile skipping",
 }
-MARKERS = {"fused": "o", "sdpa": "s", "naive": "^", "fused_noskip": "D"}
+MARKERS = {"fused": "o", "sdpa": "s", "naive": "^", "fused_noskip": "D", "naive_lowp": "v"}
 TEXT, GRID = "#3d3d3d", "#e5e5e5"
 
 

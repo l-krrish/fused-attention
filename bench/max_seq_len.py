@@ -20,6 +20,7 @@ DTYPES = {"fp32": torch.float32, "fp16": torch.float16, "bf16": torch.bfloat16}
 
 IMPLS = {
     "naive": lambda q, k, v: naive_attention(q, k, v),
+    "naive_lowp": lambda q, k, v: naive_attention(q, k, v, upcast=False),
     # Fixed tiling: autotuning at very long sequences would take minutes per length.
     "fused": lambda q, k, v: fused_attention(q, k, v, autotune=False),
     "sdpa": lambda q, k, v: F.scaled_dot_product_attention(q, k, v),

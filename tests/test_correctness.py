@@ -90,3 +90,17 @@ def test_causal_without_tile_skipping(seq_len):
         atol=1e-4,
         rtol=1e-4,
     )
+
+
+@pytest.mark.parametrize("seq_len", SEQ_LENS)
+@pytest.mark.parametrize("causal", [False, True])
+@pytest.mark.parametrize("dtype", DTYPES)
+def test_naive_low_precision_matches_sdpa(seq_len, causal, dtype):
+    """Naive attention computed in the input dtype (tensor-core matmuls on GPU)."""
+    q, k, v = qkv(seq_len, 64, dtype)
+    torch.testing.assert_close(
+        naive_attention(q, k, v, causal=causal, upcast=False),
+        reference(q, k, v, causal),
+        atol=TOL[dtype],
+        rtol=TOL[dtype],
+    )
