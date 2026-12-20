@@ -60,7 +60,7 @@ def plot(df, column, ylabel, title, path, skip=()):
         oom = df[(df.impl == impl) & (df[column] == float("inf"))]
         if not oom.empty:
             ax.annotate("out of memory", (d.seq_len.iloc[-1], d[column].iloc[-1]),
-                        textcoords="offset points", xytext=(6, 6), fontsize=8, color=TEXT)
+                        textcoords="offset points", xytext=(6, -14), fontsize=8, color=COLORS[impl])
     style(ax, ylabel)
     ax.set_xticks(sorted(df.seq_len.unique()))
     ax.get_xaxis().set_major_formatter(matplotlib.ticker.FuncFormatter(

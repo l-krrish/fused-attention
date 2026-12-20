@@ -2,7 +2,7 @@
 
 A FlashAttention-style fused attention forward kernel, written in Triton (with a CUDA C++ port planned), benchmarked against a naive PyTorch baseline and PyTorch's `scaled_dot_product_attention` (SDPA).
 
-> **Status:** the fused Triton forward kernel passes all 147 correctness tests on an RTX PRO 6000 Blackwell and is benchmarked below. Profiling notes and a CUDA C++ port are next. Every number here comes from a real run.
+> **Status:** complete. The Triton kernel, its FP8 path and a hand-written CUDA C++ version pass all 298 correctness tests on an RTX PRO 6000 Blackwell and are benchmarked below. Every number here comes from a real run.
 
 ## Why
 
@@ -85,51 +85,78 @@ sbatch scripts/slurm/profile.sbatch   # PyTorch profiler + Nsight Compute
 - [x] fp16 / bf16 inputs with fp32 accumulation
 - [x] Autotuning of block sizes, `num_warps` and pipeline stages (10 candidate tilings)
 - [x] Switch to run causal attention without tile skipping, to measure what skipping saves
-- [x] Benchmarks: naive vs. this kernel vs. PyTorch SDPA
+- [x] Benchmarks: naive (fp32 and bf16) vs. this kernel vs. CUDA C++ vs. FP8 vs. PyTorch SDPA
 - [x] Profiling notes (PyTorch profiler; Nsight Compute blocked on the cluster)
 - [x] Naive baseline in fp16/bf16 (tensor-core matmuls), to isolate what fusion alone saves
 - [x] CUDA C++ version of the kernel (warp-shuffle reductions, no register spills on sm_120)
 - [x] FP8 (e4m3) path: per-tensor scales, Q·Kᵀ in FP8, P·V in fp16 or FP8
-- [ ] GPU results for the three items above
+- [x] GPU results for the three items above (298 tests pass)
 
 ## Results
 
-NVIDIA RTX PRO 6000 Blackwell Server Edition (sm_120, 188 SMs, 95 GiB), PyTorch 2.11 (CUDA 12.8), Triton 3.6. Batch 4, 16 heads, head dim 128. Median latency from `triton.testing.do_bench`, one run per configuration. Raw data in [`results/`](results/).
+NVIDIA RTX PRO 6000 Blackwell Server Edition (sm_120, 188 SMs, 95 GiB), PyTorch 2.11 (CUDA 12.8), Triton 3.6, nvcc 13.5. Batch 4, 16 heads, head dim 128. Median latency from `triton.testing.do_bench`, one run per configuration; an earlier full run matched these timings within about 1%. Raw data in [`results/`](results/).
 
-### bf16, causal
+Implementations compared:
 
-| Seq len | Naive (ms) | Fused (ms) | SDPA (ms) | Fused TFLOP/s | Speedup vs naive | Fused vs SDPA | Peak memory, naive → fused |
-|---:|---:|---:|---:|---:|---:|---:|---:|
-| 512 | 0.472 | 0.049 | 0.058 | 87 | 9.5× | 1.17× faster | 160 → 8 MiB |
-| 1,024 | 2.60 | 0.104 | 0.114 | 166 | 25× | 1.10× faster | 577 → 16 MiB |
-| 2,048 | 9.96 | 0.286 | 0.298 | 240 | 35× | 1.04× faster | 2,180 → 32 MiB |
-| 4,096 | 38.9 | 0.933 | 0.944 | 295 | 42× | 1.01× faster | 8,464 → 64 MiB |
-| 8,192 | 157.2 | 3.44 | 3.43 | 319 | 46× | 1.00× (tie) | 33,344 → 128 MiB |
-| 16,384 | out of memory | 13.1 | 13.2 | 335 | — | 1.01× faster | — → 256 MiB |
+| Name | What it is |
+|---|---|
+| **Fused** | this Triton kernel |
+| **SDPA** | `torch.nn.functional.scaled_dot_product_attention` (PyTorch's fused attention) |
+| **Naive (bf16)** | unfused PyTorch: full N×N matrix in memory, bf16 matmuls on tensor cores |
+| **Naive (fp32)** | same, computed in fp32 (matmuls on CUDA cores); the accuracy reference |
+| **Fused, CUDA C++** | the same algorithm hand-written in CUDA C++, on CUDA cores (no tensor cores) |
+| **Fused FP8** | the Triton kernel with FP8 e4m3 inputs (Q·Kᵀ in FP8, or both matmuls in FP8) |
 
 ### bf16, no mask
 
-| Seq len | Naive (ms) | Fused (ms) | SDPA (ms) | Fused TFLOP/s | Speedup vs naive | Fused vs SDPA |
-|---:|---:|---:|---:|---:|---:|---:|
-| 512 | 0.410 | 0.057 | 0.069 | 150 | 7.2× | 1.21× faster |
-| 2,048 | 7.04 | 0.451 | 0.481 | 305 | 16× | 1.07× faster |
-| 8,192 | 107.6 | 6.31 | 6.42 | 349 | 17× | 1.02× faster |
-| 16,384 | out of memory | 25.2 | 25.5 | 349 | — | 1.01× faster |
+| Seq len | Fused | SDPA | Naive (bf16) | Naive (fp32) | CUDA C++ | Fused TFLOP/s | Fused vs SDPA | Fused vs naive (bf16) |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 512 | 0.057 ms | 0.070 | 0.150 | 0.408 | 0.81 | 150 | 1.22× faster | 2.6× |
+| 2,048 | 0.450 | 0.482 | 2.80 | 7.03 | 11.3 | 306 | 1.07× faster | 6.2× |
+| 8,192 | 6.29 | 6.36 | 44.3 | 107.4 | 177.6 | 350 | 1.01× faster | 7.0× |
+| 16,384 | 24.9 | 25.3 | 168.0 | out of memory | 705.7 | 353 | 1.02× faster | 6.7× |
 
-fp16 results are within about 2% of bf16 (see the CSVs).
+### bf16, causal
+
+| Seq len | Fused | SDPA | Naive (bf16) | Fused, no tile skipping | Fused TFLOP/s | Fused vs SDPA | Fused vs naive (bf16) |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 512 | 0.050 ms | 0.058 | 0.197 | 0.058 | 87 | 1.17× faster | 4.0× |
+| 2,048 | 0.286 | 0.294 | 4.41 | 0.460 | 241 | 1.03× faster | 15× |
+| 8,192 | 3.43 | 3.41 | 71.6 | 6.36 | 320 | 0.99× (tie) | 21× |
+| 16,384 | 13.3 | 13.1 | 273.4 | 25.4 | 331 | 0.99× (tie) | 21× |
+
+### FP8 vs bf16 (Triton kernel)
+
+| Seq len | bf16 | FP8 Q·Kᵀ | FP8 both matmuls | FP8 both: TFLOP/s | vs bf16 | vs SDPA |
+|---:|---:|---:|---:|---:|---:|---:|
+| 2,048 | 0.450 ms | 0.405 | 0.344 | 400 | 1.31× | 1.39× |
+| 8,192 | 6.27 | 5.44 | 4.62 | **476** | 1.36× | 1.38× |
+| 16,384 | 24.9 | 22.0 | 18.5 | 475 | 1.35× | 1.37× |
+
+No mask; causal gives 1.13× (Q·Kᵀ only) and 1.30× (both) at 16k tokens. Inputs are quantized once outside the timed region, as with an FP8 KV cache. Accuracy (relative L2 error vs. exact attention, CPU tests on random inputs): about 4–5% with FP8 Q·Kᵀ only, about 7–8% with both matmuls in FP8; the kernel itself adds about 0.03% on top of FP8 rounding.
+
+### Memory
+
+| | Extra memory at 8k tokens | Longest sequence that fits (bf16, 95 GiB) |
+|---|---:|---:|
+| Naive (fp32) | 33.1 GiB | 8,192 |
+| Naive (bf16) | 16.1 GiB | 16,384 |
+| Fused, SDPA | 128 MiB (just the output) | ≥ 262,144 (sweep limit) |
 
 ### What the numbers show
 
-- **Matches PyTorch SDPA.** From 4k tokens up, the kernel is within ±2% of SDPA in every configuration, and up to 1.21× faster at short sequences. Peak throughput is **349 TFLOP/s** (bf16, 16k tokens).
-- **Memory goes from O(N²) to O(N).** At 8k tokens the naive version needs 33 GB of extra memory; the fused kernel needs 128 MiB, which is just the output tensor (**260× less**).
-- **Longer sequences.** Naive attention runs out of memory above **8,192** tokens. The fused kernel and SDPA both still run at **262,144** tokens, the sweep's upper limit (`bench/max_seq_len.py`, bf16).
-- **Causal tile skipping roughly halves the work.** Skipping fully masked K/V tiles makes causal attention **1.94× faster** at 16k tokens than masking alone (`fused_noskip`), close to the ideal 2×.
-- **Autotuning** picked `BLOCK_M=128, BLOCK_N=64, 8 warps, 3 stages` for most shapes, and `BLOCK_N=32, 4 warps, 2 stages` for long unmasked sequences.
+- **Matches PyTorch's fused attention.** From 4k tokens up, within ±2% of SDPA in every configuration; up to 1.22× faster at short sequences. 353 TFLOP/s peak in bf16.
+- **What fusion alone buys.** Against unfused attention with the same bf16 tensor-core matmuls: 7× faster unmasked and 21× faster causal at 8k tokens (unfused attention computes the whole matrix and then masks it), 129× less memory, and 16× longer sequences before running out of memory.
+- **Tensor cores matter even more than fusion.** The CUDA C++ kernel does the same fusion on CUDA cores and reaches about 12 TFLOP/s: 28× slower than the Triton kernel, and about 4× slower than *unfused* attention on tensor cores (unmasked; 1.3× slower causal). Both are needed.
+- **FP8 adds 1.35×** on top of bf16 (476 TFLOP/s, 1.38× SDPA) when both matmuls run in FP8, at a real accuracy cost; FP8 for Q·Kᵀ alone gives 1.13×. The gain is far from 2× because the softmax exponentials and rescaling do not get faster, and one matmul stays in fp16 in the default mode.
+- **Causal tile skipping** makes causal attention 1.9× faster than masking alone at 16k tokens (ideal 2×).
+- **Autotuning** chose `BLOCK_M=128, BLOCK_N=64, 8 warps, 3 stages` for most bf16 shapes and `BLOCK_N=32, 4 warps, 2 stages` for long unmasked ones; FP8 preferred 4 warps.
 
-Caveats: one GPU, one batch/head shape, one run each; PyTorch chose its own SDPA backend and the benchmark did not record which one.
+Caveats: one GPU, one batch/head shape, one run per point; PyTorch picked its own SDPA backend and the benchmark did not record which; FP8 accuracy was measured on random inputs, and real activations with outliers would need finer-grained scales.
 
-![bf16 causal latency](results/bench_bf16_causal_20261220-150506_latency.png)
-![bf16 memory](results/bench_bf16_full_20261220-150449_memory.png)
+![bf16 latency, all implementations](results/bench_bf16_full_20261220-164740_latency.png)
+![FP8 vs bf16 latency](results/bench_bf16_full_fp8_20261220-164855_latency.png)
+![bf16 memory](results/bench_bf16_full_20261220-164740_memory.png)
 
 ### Profiling
 
